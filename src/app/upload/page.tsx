@@ -193,6 +193,9 @@ export default function UploadScreen() {
         }
       })
 
+      if (sessionData.session_id) {
+        usePrintStore.getState().setSessionId(sessionData.session_id)
+      }
       usePrintStore.getState().setFiles(formattedResults)
       if (formattedResults.length > 0) {
         usePrintStore.getState().setJobData(sessionData.job_id, sessionData.otp)

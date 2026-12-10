@@ -27,12 +27,14 @@ export interface PrintFile {
 
 interface PrintState {
   files: PrintFile[];
+  sessionId?: string;
   globalJobId?: string;
   globalOtp?: string;
   printSettings?: any;
   lastUpdated?: number;
   _hasHydrated: boolean;
   setHasHydrated: (hydrated: boolean) => void;
+  setSessionId: (sessionId: string) => void;
   setFiles: (files: PrintFile[]) => void;
   updateFile: (id: string, updates: Partial<PrintFile>) => void;
   removeFile: (id: string) => void;
@@ -49,12 +51,26 @@ export const usePrintStore = create<PrintState>()(
   persist(
     (set, get) => ({
       files: [],
+      sessionId: undefined,
       globalJobId: undefined,
       globalOtp: undefined,
       printSettings: undefined,
       lastUpdated: undefined,
       _hasHydrated: false,
       setHasHydrated: (hydrated) => set({ _hasHydrated: hydrated }),
+      setSessionId: (sessionId) => set((state) => {
+        if (state.sessionId && state.sessionId !== sessionId) {
+          return {
+            sessionId,
+            files: [],
+            globalJobId: undefined,
+            globalOtp: undefined,
+            printSettings: undefined,
+            lastUpdated: undefined,
+          }
+        }
+        return { sessionId }
+      }),
       setFiles: (files) => set({ 
         files: files.map(f => ({
           colorMode: 'bw',
@@ -104,6 +120,7 @@ export const usePrintStore = create<PrintState>()(
       storage: createJSONStorage(() => localStorage),
       partialize: (state) => ({
         files: state.files.map(({ originalFile, ...rest }) => rest),
+        sessionId: state.sessionId,
         globalJobId: state.globalJobId,
         globalOtp: state.globalOtp,
         printSettings: state.printSettings,

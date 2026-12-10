@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import crypto from 'crypto'
+import { applySessionCookie, createSessionId, getRequestSession } from '@/lib/session'
 
 // Helper for controlled concurrency
 async function mapConcurrent<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
@@ -21,6 +22,9 @@ export async function POST(request: Request) {
   try {
     const contentType = request.headers.get('content-type') || ''
     const supabase = await createClient()
+    const reqSession = await getRequestSession(supabase)
+    const activeSessionId = reqSession.sessionId || createSessionId()
+    const activeUserId = reqSession.userId
 
     // ─────────────────────────────────────────────────────────────
     // FAST PATH: Direct Upload Session Initialization (JSON payload)
@@ -100,7 +104,8 @@ export async function POST(request: Request) {
         .from('print_jobs')
         .insert({
           id: jobId,
-          session_id: crypto.randomUUID(),
+          user_id: activeUserId,
+          session_id: activeSessionId,
           status: 'pending',
           files: dbFiles,
           total_amount_paise: dbFiles.length * 200,
@@ -126,12 +131,18 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: 'Failed to create OTP session: ' + otpRes.error.message }, { status: 500 })
       }
 
-      return NextResponse.json({
+      const response = NextResponse.json({
         job_id: jobId,
+        session_id: activeSessionId,
+        user_id: activeUserId,
         otp: otp,
         expires_in: 900,
         files: processedFiles
       })
+      if (!reqSession.sessionId) {
+        applySessionCookie(response, activeSessionId)
+      }
+      return response
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -264,7 +275,8 @@ export async function POST(request: Request) {
       .from('print_jobs')
       .insert({
         id: jobId,
-        session_id: crypto.randomUUID(),
+        user_id: activeUserId,
+        session_id: activeSessionId,
         status: 'pending',
         files: dbFiles,
         total_amount_paise: dbFiles.length * 200,
@@ -292,12 +304,18 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Failed to create OTP session: ' + otpRes.error.message }, { status: 500 })
     }
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       job_id: jobId,
+      session_id: activeSessionId,
+      user_id: activeUserId,
       otp: otp,
       expires_in: 900,
       files: processedFiles
     })
+    if (!reqSession.sessionId) {
+      applySessionCookie(response, activeSessionId)
+    }
+    return response
 
   } catch (error: any) {
     console.error('Upload handler error:', error)

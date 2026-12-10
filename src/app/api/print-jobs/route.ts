@@ -1,6 +1,76 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { parsePageRangeToSet } from '@/lib/pageRangeUtils'
+import { getRequestSession, isConfiguredSupabase, ownsPrintJob } from '@/lib/session'
+
+export async function GET() {
+  try {
+    const supabase = await createClient()
+    const session = await getRequestSession(supabase)
+
+    if (!isConfiguredSupabase()) {
+      return NextResponse.json({
+        sessionId: session.sessionId,
+        userId: session.userId,
+        data: [],
+      })
+    }
+
+    if (!session.sessionId && !session.userId) {
+      return NextResponse.json({ sessionId: null, userId: null, data: [] })
+    }
+
+    let query = supabase
+      .from('print_jobs')
+      .select('*, otp_sessions(otp_code, expires_at, used)')
+      .order('created_at', { ascending: false })
+      .limit(25)
+
+    if (session.userId && session.sessionId) {
+      query = query.or(`user_id.eq.${session.userId},session_id.eq.${session.sessionId}`)
+    } else if (session.userId) {
+      query = query.eq('user_id', session.userId)
+    } else if (session.sessionId) {
+      query = query.eq('session_id', session.sessionId)
+    }
+
+    let { data: jobs, error } = await query
+
+    // Fallback if otp_sessions relation is unavailable in the target schema
+    if (error) {
+      let fallbackQuery = supabase
+        .from('print_jobs')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(25)
+
+      if (session.userId && session.sessionId) {
+        fallbackQuery = fallbackQuery.or(`user_id.eq.${session.userId},session_id.eq.${session.sessionId}`)
+      } else if (session.userId) {
+        fallbackQuery = fallbackQuery.eq('user_id', session.userId)
+      } else if (session.sessionId) {
+        fallbackQuery = fallbackQuery.eq('session_id', session.sessionId)
+      }
+
+      const fallbackRes = await fallbackQuery
+      jobs = fallbackRes.data
+      error = fallbackRes.error
+    }
+
+    if (error) {
+      return NextResponse.json({ error: error.message }, { status: 500 })
+    }
+
+    return NextResponse.json({
+      sessionId: session.sessionId,
+      userId: session.userId,
+      data: jobs || [],
+    })
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Internal Server Error'
+    return NextResponse.json({ error: message }, { status: 500 })
+  }
+}
 
 export async function POST(request: Request) {
   try {
@@ -14,6 +84,7 @@ export async function POST(request: Request) {
     }
 
     const supabase = await createClient()
+    const session = await getRequestSession(supabase)
 
     // Get the existing print job to preserve storage paths
     const { data: existingJob, error: fetchError } = await supabase
@@ -24,6 +95,10 @@ export async function POST(request: Request) {
 
     if (fetchError || !existingJob) {
       return NextResponse.json({ error: 'Print job not found' }, { status: 404 })
+    }
+
+    if (!ownsPrintJob(existingJob, session)) {
+      return NextResponse.json({ error: 'Forbidden: print job belongs to another session' }, { status: 403 })
     }
 
     const existingFilesList: any[] = Array.isArray(existingJob.files) ? existingJob.files : []
@@ -98,12 +173,17 @@ export async function POST(request: Request) {
       ? Math.round(body.total_amount * 100)
       : (totalCalculatedPaise || existingJob.total_amount_paise)
 
+    const updatePayload: Record<string, any> = {
+      files: newFiles,
+      total_amount_paise: finalTotalAmountPaise,
+    }
+    if (session.userId && !existingJob.user_id) {
+      updatePayload.user_id = session.userId
+    }
+
     const { data: updatedJob, error: updateError } = await supabase
       .from('print_jobs')
-      .update({
-         files: newFiles,
-         total_amount_paise: finalTotalAmountPaise
-      })
+      .update(updatePayload)
       .eq('id', body.jobId)
       .select()
       .single()
@@ -118,8 +198,4 @@ export async function POST(request: Request) {
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 })
   }
-}
-
-export async function GET(request: Request) {
-  return NextResponse.json({ data: [] })
 }

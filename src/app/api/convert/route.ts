@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
+import { getRequestSession, ownsPrintJob } from '@/lib/session'
 
 async function convertWithILovePdf(fileUrl: string, fileName: string, extension: string): Promise<ArrayBuffer | null> {
   const publicKey = process.env.ILOVEPDF_PUBLIC_KEY
@@ -82,6 +83,21 @@ export async function POST(request: Request) {
     }
 
     const supabase = await createClient()
+    const session = await getRequestSession(supabase)
+
+    const { data: currentJob, error: jobLookupError } = await supabase
+      .from('print_jobs')
+      .select('id, session_id, user_id, files')
+      .eq('id', jobId)
+      .single()
+
+    if (jobLookupError || !currentJob) {
+      return NextResponse.json({ error: 'Print job not found' }, { status: 404 })
+    }
+
+    if (!ownsPrintJob(currentJob, session)) {
+      return NextResponse.json({ error: 'Forbidden: print job belongs to another session' }, { status: 403 })
+    }
 
     // 1. Generate a signed URL for the original file in Supabase Storage
     const { data: signedUrlData, error: signedUrlError } = await supabase.storage
@@ -172,12 +188,6 @@ export async function POST(request: Request) {
       .createSignedUrl(convertedStoragePath, 3600)
 
     // 7. Update the print_jobs record in PostgreSQL
-    const { data: currentJob } = await supabase
-      .from('print_jobs')
-      .select('files')
-      .eq('id', jobId)
-      .single()
-
     if (currentJob && Array.isArray(currentJob.files)) {
       const updatedFiles = currentJob.files.map((f: any) => {
         if (f.storage_path === storagePath || f.filename === fileName || (fileId && f.file_id === fileId)) {

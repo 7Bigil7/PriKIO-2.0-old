@@ -100,8 +100,13 @@ export default function Kiosk() {
   useEffect(() => {
     if (printingState !== 'completed') return
 
-    const timer = setTimeout(() => {
-      // Perform a full page reload to return to a clean "Enter OTP Code" screen for the next user
+    const timer = setTimeout(async () => {
+      // Rotate to a fresh per-user session before returning to the OTP entry screen
+      try {
+        await fetch('/api/session/reset', { method: 'POST' })
+      } catch (err) {
+        console.error('Failed to reset kiosk session:', err)
+      }
       window.location.href = '/kiosk'
     }, 5000)
 

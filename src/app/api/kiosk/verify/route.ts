@@ -80,18 +80,39 @@ export async function POST(request: Request) {
       storage_path: f.storage_path
     })) : []
 
+    let resolvedProfile = {
+      id: actualJob?.session_id ? `session-${actualJob.session_id}` : 'guest-' + otp_entered,
+      full_name: 'Guest User',
+      student_id: 'GUEST',
+      department: 'Campus Print',
+      wallet_balance: 0
+    }
+
+    if (actualJob?.user_id) {
+      const { data: ownerProfile } = await supabase
+        .from('profiles')
+        .select('id, full_name, student_id, department, wallet_balance')
+        .eq('id', actualJob.user_id)
+        .single()
+
+      if (ownerProfile) {
+        resolvedProfile = {
+          id: ownerProfile.id,
+          full_name: ownerProfile.full_name || 'Student',
+          student_id: ownerProfile.student_id || 'STUDENT',
+          department: ownerProfile.department || 'Campus Print',
+          wallet_balance: ownerProfile.wallet_balance || 0
+        }
+      }
+    }
+
     return NextResponse.json({
       success: true,
       message: 'Verified successfully',
       job_id: printJobId,
+      session_id: actualJob?.session_id || null,
       files: filesArray,
-      profile: {
-        id: 'guest-' + otp_entered,
-        full_name: 'Guest User',
-        student_id: 'GUEST',
-        department: 'Campus Print',
-        wallet_balance: 0
-      }
+      profile: resolvedProfile
     })
 
   } catch (error: any) {
